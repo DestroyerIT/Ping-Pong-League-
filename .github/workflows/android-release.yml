@@ -142,17 +142,21 @@ jobs:
             echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
           fi
 
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '\r\n ')
           VERSION_NAME=${VERSION_NAME:-1.0}
 
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            RELEASE_TAG="${GITHUB_REF_NAME}"
+            RAW_TAG="${GITHUB_REF_NAME}"
           elif [ -n "${INPUT_TAG}" ]; then
-            RELEASE_TAG="${INPUT_TAG}"
+            RAW_TAG="${INPUT_TAG}"
           else
-            RELEASE_TAG="v${VERSION_NAME}"
+            RAW_TAG="v${VERSION_NAME}"
           fi
 
+          RELEASE_TAG=$(printf '%s' "${RAW_TAG}" | tr -d '\r\n' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g; s/[[:space:]]+/-/g; s/[^a-zA-Z0-9._-]+//g; s/\.{2,}/./g; s/^\.+//; s/\.+$//')
+          RELEASE_TAG=${RELEASE_TAG:-"v${VERSION_NAME}"}
+
+          echo "Resolved version_name=${VERSION_NAME}, release_tag=${RELEASE_TAG}"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
@@ -200,10 +204,22 @@ jobs:
         if: >-
           github.event_name != 'pull_request' &&
           (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.release_tag }}
-          name: PingPong Liga ${{ steps.meta.outputs.release_tag }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: release-assets/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "${RELEASE_TAG}" "${GITHUB_SHA}"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+            gh release edit "${RELEASE_TAG}" --draft=false --title "PingPong Liga ${RELEASE_TAG}"
+          else
+            gh release create "${RELEASE_TAG}" release-assets/* \
+              --title "PingPong Liga ${RELEASE_TAG}" \
+              --generate-notes
+          fi
