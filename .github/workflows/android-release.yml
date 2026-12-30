@@ -92,6 +92,8 @@ jobs:
       - name: Prepare Gradle command, keystores and metadata
         id: meta
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -103,6 +105,16 @@ jobs:
             echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
           else
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+          fi
+
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON}" ]; then
+              printf '%s' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
+            elif [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
+              printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d '\r\n ' | base64 -d > app/google-services.json
+            else
+              echo "::warning::app/google-services.json no está en el repositorio. Agrega el secreto GOOGLE_SERVICES_JSON en GitHub para habilitar Firebase Auth y Firestore en el APK."
+            fi
           fi
 
           if [ ! -f debug.keystore ]; then
