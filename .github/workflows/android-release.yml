@@ -119,10 +119,13 @@ jobs:
 
           if [ ! -f debug.keystore ]; then
             if [ -n "${DEBUG_KEYSTORE_BASE64}" ]; then
+              echo "Using DEBUG_KEYSTORE_BASE64 from GitHub Secrets"
               printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > debug.keystore
             elif [ -f debug.keystore.base64 ]; then
+              echo "Using debug.keystore.base64 from repository"
               base64 -d debug.keystore.base64 > debug.keystore
             else
+              echo "::warning::No se encontró DEBUG_KEYSTORE_BASE64. Se generará un debug.keystore temporal cuyo SHA-1 no está registrado en Firebase; Google Sign-In no funcionará hasta agregar DEBUG_KEYSTORE_BASE64."
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -134,6 +137,7 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:' || true
 
           if [ -n "${RELEASE_KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
             printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > "${GITHUB_WORKSPACE}/my-upload-key.jks"
