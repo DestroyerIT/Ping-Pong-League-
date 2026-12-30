@@ -1,0 +1,6 @@
+{
+  "name": "PingPong Liga",
+  "description": "Aplicación para llevar puntajes de ping pong en partidos individuales y liga, con ranking, estadísticas detalladas, historial de enfrentamientos y gráficos de rendimiento.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

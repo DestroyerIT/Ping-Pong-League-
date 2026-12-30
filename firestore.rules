@@ -1,0 +1,187 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPlayer(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.profileType in ['SELF', 'GUEST'] &&
+             data.visibility == 'SHARED' &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.nickname is string && data.nickname.size() <= 30 &&
+             data.playStyle is string && data.playStyle.size() <= 40 &&
+             data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLeague(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.visibility == 'SHARED' &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.format in ['SINGLE_ROUND_ROBIN', 'DOUBLE_ROUND_ROBIN', 'OPEN'] &&
+             data.bestOfSets in [1, 3, 5, 7] &&
+             data.pointsPerSet in [11, 21] &&
+             data.status in ['ACTIVE', 'COMPLETED'] &&
+             data.participantIds is list &&
+             data.participantIds.size() >= 2 &&
+             data.participantIds.size() <= 32 &&
+             data.participantIds[0] is string &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatch(data) {
+      return data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.visibility == 'SHARED' &&
+             data.player1Id is string && data.player1Id.size() >= 1 && data.player1Id.size() <= 128 &&
+             data.player2Id is string && data.player2Id.size() >= 1 && data.player2Id.size() <= 128 &&
+             data.player1Id != data.player2Id &&
+             data.player1Name is string && data.player1Name.size() >= 1 && data.player1Name.size() <= 40 &&
+             data.player2Name is string && data.player2Name.size() >= 1 && data.player2Name.size() <= 40 &&
+             (data.winnerId == data.player1Id || data.winnerId == data.player2Id) &&
+             data.player1Sets is int && data.player1Sets >= 0 && data.player1Sets <= 7 &&
+             data.player2Sets is int && data.player2Sets >= 0 && data.player2Sets <= 7 &&
+             data.player1Sets != data.player2Sets &&
+             data.setScores is list && data.setScores.size() >= 1 && data.setScores.size() <= 7 &&
+             data.setScores[0] is string &&
+             data.player1TotalPoints is int && data.player1TotalPoints >= 0 && data.player1TotalPoints <= 500 &&
+             data.player2TotalPoints is int && data.player2TotalPoints >= 0 && data.player2TotalPoints <= 500 &&
+             data.matchType in ['INDIVIDUAL', 'LEAGUE'] &&
+             data.leagueId is string && data.leagueId.size() <= 128 &&
+             data.leagueName is string && data.leagueName.size() <= 60 &&
+             data.bestOfSets in [1, 3, 5, 7] &&
+             data.pointsPerSet in [11, 21] &&
+             data.playedAtEpochMs is int && data.playedAtEpochMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /players/{playerId} {
+      allow list: if isSignedIn() && resource.data.visibility == 'SHARED';
+      allow get: if isSignedIn() && isValidId(playerId) && resource.data.visibility == 'SHARED';
+      allow create: if isSignedIn() &&
+                       isValidId(playerId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().visibility == 'SHARED' &&
+                       (incoming().profileType != 'SELF' || playerId == request.auth.uid) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'profileType', 'visibility', 'name', 'nickname',
+                         'playStyle', 'colorIndex', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'profileType', 'visibility', 'name', 'nickname',
+                         'playStyle', 'colorIndex', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPlayer(incoming());
+      allow update: if isSignedIn() &&
+                       isValidPlayer(incoming()) &&
+                       isValidId(playerId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().profileType == existing().profileType &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nickname', 'playStyle', 'colorIndex', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+                       );
+      allow delete: if isSignedIn() && isValidId(playerId) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /leagues/{leagueId} {
+      allow list: if isSignedIn() && resource.data.visibility == 'SHARED';
+      allow get: if isSignedIn() && isValidId(leagueId) && resource.data.visibility == 'SHARED';
+      allow create: if isSignedIn() &&
+                       isValidId(leagueId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().visibility == 'SHARED' &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'visibility', 'name', 'format', 'bestOfSets',
+                         'pointsPerSet', 'status', 'participantIds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'visibility', 'name', 'format', 'bestOfSets',
+                         'pointsPerSet', 'status', 'participantIds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLeague(incoming());
+      allow update: if isSignedIn() &&
+                       isValidLeague(incoming()) &&
+                       isValidId(leagueId) &&
+                       existing().status == 'ACTIVE' &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().status == 'ACTIVE' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'participantIds', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().status == 'COMPLETED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         (
+                           incoming().status == 'ACTIVE' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt']) &&
+                           incoming().participantIds.hasAll(existing().participantIds) &&
+                           incoming().participantIds.size() == existing().participantIds.size() + 1 &&
+                           (request.auth.uid in incoming().participantIds) &&
+                           !(request.auth.uid in existing().participantIds)
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(leagueId) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /matches/{matchId} {
+      allow list: if isSignedIn() && resource.data.visibility == 'SHARED';
+      allow get: if isSignedIn() && isValidId(matchId) && resource.data.visibility == 'SHARED';
+      allow create: if isSignedIn() &&
+                       isValidId(matchId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().visibility == 'SHARED' &&
+                       incoming().keys().hasAll([
+                         'createdByUid', 'visibility', 'player1Id', 'player2Id', 'player1Name', 'player2Name',
+                         'winnerId', 'player1Sets', 'player2Sets', 'setScores',
+                         'player1TotalPoints', 'player2TotalPoints', 'matchType',
+                         'leagueId', 'leagueName', 'bestOfSets', 'pointsPerSet',
+                         'playedAtEpochMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'createdByUid', 'visibility', 'player1Id', 'player2Id', 'player1Name', 'player2Name',
+                         'winnerId', 'player1Sets', 'player2Sets', 'setScores',
+                         'player1TotalPoints', 'player2TotalPoints', 'matchType',
+                         'leagueId', 'leagueName', 'bestOfSets', 'pointsPerSet',
+                         'playedAtEpochMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMatch(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(matchId) && existing().createdByUid == request.auth.uid;
+    }
+  }
+}
