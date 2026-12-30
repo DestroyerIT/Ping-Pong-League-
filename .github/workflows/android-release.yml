@@ -77,22 +77,50 @@ jobs:
           grep -q "84831b9409646a918e30573bab4c9c91346d8abd" "${SDK_ROOT}/licenses/android-sdk-preview-license" 2>/dev/null || \
             printf '\n84831b9409646a918e30573bab4c9c91346d8abd' >> "${SDK_ROOT}/licenses/android-sdk-preview-license"
 
+      - name: Detect Gradle version
+        id: gradle_ver
+        run: |
+          GRADLE_VER="$(sed -nE 's/.*gradle-([0-9.]+)-(bin|all)\.zip/\1/p' gradle/wrapper/gradle-wrapper.properties | head -n1 || true)"
+          GRADLE_VER="${GRADLE_VER:-9.3.1}"
+          echo "version=${GRADLE_VER}" >> "$GITHUB_OUTPUT"
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gradle_ver.outputs.version }}
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
-      - name: Prepare keystores and resolve metadata
+      - name: Prepare Gradle command, keystores and metadata
         id: meta
         env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           INPUT_TAG: ${{ inputs.tag_name }}
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+          fi
+
+          if [ ! -f debug.keystore ]; then
+            if [ -n "${DEBUG_KEYSTORE_BASE64}" ]; then
+              printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > debug.keystore
+            elif [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
           if [ -n "${RELEASE_KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
@@ -117,10 +145,10 @@ jobs:
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ${{ env.GRADLE_CMD }} :app:testDebugUnitTest --no-daemon
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ${{ env.GRADLE_CMD }} :app:assembleDebug --no-daemon
 
       - name: Build Signed Release APK & AAB
         if: steps.meta.outputs.has_release_signing == 'true'
@@ -128,7 +156,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+        run: ${{ env.GRADLE_CMD }} :app:assembleRelease :app:bundleRelease --no-daemon
 
       - name: Collect build outputs
         run: |
